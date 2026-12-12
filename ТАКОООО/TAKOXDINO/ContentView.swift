@@ -1,6 +1,10 @@
+
 import SwiftUI
 import Security
 import UIKit
+import AVFoundation
+import PhotosUI
+import UniformTypeIdentifiers
 
 // MARK: - Main
 
@@ -198,7 +202,6 @@ private enum KeyStore {
 
     static func save(_ value: String) {
         delete()
-
         guard let data = value.data(using: .utf8) else { return }
 
         let query: [String: Any] = [
@@ -222,60 +225,49 @@ private enum KeyStore {
     }
 }
 
-// MARK: - Colors
+// MARK: - Theme
 
-private let red = Color(red: 1, green: 0.025, blue: 0.035)
-
-// MARK: - Background
+private let defaultRed = Color(red: 1, green: 0.025, blue: 0.035)
 
 private struct RedBackground: View {
+    var tint: Color = defaultRed
+
     var body: some View {
         GeometryReader { proxy in
             ZStack {
                 Color.black
 
                 Circle()
-                    .fill(red.opacity(0.45))
+                    .fill(tint.opacity(0.45))
                     .frame(width: 240, height: 240)
                     .blur(radius: 90)
-                    .position(
-                        x: proxy.size.width * 0.05,
-                        y: proxy.size.height * 0.18
-                    )
+                    .position(x: proxy.size.width * 0.05, y: proxy.size.height * 0.18)
 
                 Circle()
-                    .fill(red.opacity(0.35))
+                    .fill(tint.opacity(0.35))
                     .frame(width: 270, height: 270)
                     .blur(radius: 100)
-                    .position(
-                        x: proxy.size.width * 0.95,
-                        y: proxy.size.height * 0.55
-                    )
+                    .position(x: proxy.size.width * 0.95, y: proxy.size.height * 0.55)
 
                 Circle()
-                    .fill(red.opacity(0.25))
+                    .fill(tint.opacity(0.25))
                     .frame(width: 220, height: 220)
                     .blur(radius: 90)
-                    .position(
-                        x: proxy.size.width * 0.25,
-                        y: proxy.size.height * 0.9
-                    )
+                    .position(x: proxy.size.width * 0.25, y: proxy.size.height * 0.9)
             }
         }
         .ignoresSafeArea()
     }
 }
 
-// MARK: - Blur Transition
+// MARK: - Transitions
 
 private struct BlurFadeModifier: ViewModifier {
     var blur: CGFloat
     var opacity: Double
 
     func body(content: Content) -> some View {
-        content
-            .blur(radius: blur)
-            .opacity(opacity)
+        content.blur(radius: blur).opacity(opacity)
     }
 }
 
@@ -288,12 +280,13 @@ private extension AnyTransition {
     }
 }
 
-// MARK: - Dashboard Tabs
+// MARK: - Tabs
 
 private enum DashboardTab: String, CaseIterable {
     case home = "Home"
     case skin = "Skin"
     case clean = "Clean"
+    case music = "Music"
     case misc = "Misc"
     case account = "Account"
 
@@ -302,6 +295,7 @@ private enum DashboardTab: String, CaseIterable {
         case .home: return "house"
         case .skin: return "person.crop.circle"
         case .clean: return "bolt"
+        case .music: return "music.note"
         case .misc: return "sun.max"
         case .account: return "person"
         }
@@ -341,149 +335,153 @@ struct DashboardView: View {
         "Compact interface": false
     ]
 
-    // MARK: Localization
+    // Body file
+    @State private var showBodyImporter = false
+    @State private var bodyFileName = "No file selected"
+    @State private var bodyFileStatus = "Not imported"
+    @State private var bodyFileData: Data?
+
+    // Background
+    @State private var selectedPhoto: PhotosPickerItem?
+    @State private var selectedBackgroundImage: UIImage?
+    @State private var accentIndex = 0
+
+    private let palette: [Color] = [
+        Color(red: 1, green: 0.025, blue: 0.035),
+        .pink, .orange, .purple, .blue, .green, .cyan, .white
+    ]
+
+    private var accentColor: Color {
+        palette[accentIndex]
+    }
+
+    // Music
+    @State private var showMusicImporter = false
+    @State private var audioPlayer: AVAudioPlayer?
+    @State private var musicName = "No track selected"
+    @State private var isPlaying = false
 
     private let russian: [String: String] = [
-        "Home": "Главная",
-        "Skin": "Скин",
-        "Clean": "Очистка",
-        "Misc": "Разное",
-        "Account": "Аккаунт",
-        "FREE FIRE · AIM V2": "FREE FIRE · AIM V2",
-        "AIMBOT": "АИМ",
-        "VISUAL": "ВИЗУАЛ",
-        "Not set": "Не настроено",
-        "GAME": "ИГРА",
-        "AIM": "ПРИЦЕЛ",
+        "Home": "Главная", "Skin": "Оформление",
+        "Clean": "Очистка", "Music": "Музыка",
+        "Misc": "Разное", "Account": "Аккаунт",
+        "GAME": "ИГРА", "AIM": "ПРИЦЕЛ",
         "MODULES": "МОДУЛИ",
-        "Interface preview only. Settings do not connect to or modify a game.": "Только предварительный просмотр интерфейса. Настройки не подключаются к игре и не изменяют её.",
-        "SKIN SETTINGS": "НАСТРОЙКИ СКИНА",
-        "TAKO DARK SKIN": "TAKO DARK SKIN",
-        "Red and black interface": "Красно-чёрный интерфейс",
+        "BODY CONFIGURATION": "НАСТРОЙКА BODY",
+        "SKIN SETTINGS": "НАСТРОЙКИ ОФОРМЛЕНИЯ",
         "APPEARANCE": "ВНЕШНИЙ ВИД",
+        "COLOR PALETTE": "ЦВЕТОВАЯ ПАЛИТРА",
+        "CUSTOM BACKGROUND": "СВОИ ОБОИ",
+        "Choose Wallpaper": "Выбрать обои",
+        "Restore Default Wallpaper": "Вернуть стандартные обои",
+        "Choose accent color": "Выбрать цвет",
+        "CLEAN CENTER": "ЦЕНТР ОЧИСТКИ",
+        "RESET MODULE SWITCHES": "СБРОСИТЬ ПЕРЕКЛЮЧАТЕЛИ",
+        "MISCELLANEOUS": "ДОПОЛНИТЕЛЬНО",
+        "LANGUAGE": "ЯЗЫК",
+        "ACCOUNT": "АККАУНТ",
+        "CONTACTS": "КОНТАКТЫ",
+        "LOCAL SESSION": "ЛОКАЛЬНАЯ СЕССИЯ",
+        "Key": "Ключ", "Copy": "Копировать",
+        "Verification": "Проверка",
+        "Not connected": "Не подключено",
+        "Issued": "Выдан", "Expiry date": "Дата окончания",
+        "Not available": "Недоступно", "Session": "Сессия",
+        "Local": "Локальная", "Validity": "Действительность",
+        "Not verified": "Не проверено",
+        "Telegram Profile": "Профиль Telegram",
         "Dark theme": "Тёмная тема",
         "Red effects": "Красные эффекты",
         "Glass cards": "Стеклянные карточки",
         "Smooth animations": "Плавная анимация",
-        "CLEAN CENTER": "ЦЕНТР ОЧИСТКИ",
-        "INTERFACE CLEANER": "ОЧИСТКА ИНТЕРФЕЙСА",
-        "Manage visual elements of this app.": "Управление визуальными элементами приложения.",
-        "RESET MODULE SWITCHES": "СБРОСИТЬ ПЕРЕКЛЮЧАТЕЛИ",
-        "This only resets the switches displayed in this interface.": "Это сбрасывает только переключатели в интерфейсе.",
-        "MISCELLANEOUS": "ДОПОЛНИТЕЛЬНО",
         "Haptic feedback": "Тактильный отклик",
         "Sound effects": "Звуковые эффекты",
         "Compact interface": "Компактный интерфейс",
-        "LANGUAGE": "ЯЗЫК",
-        "TAKO X DINO • iOS": "TAKO X DINO • iOS",
-        "ACCOUNT": "АККАУНТ",
-        "LOCAL SESSION": "ЛОКАЛЬНАЯ СЕССИЯ",
-        "Key": "Ключ",
-        "Copy": "Копировать",
-        "Verification": "Проверка",
-        "Not connected": "Не подключено",
-        "Issued": "Выдан",
-        "Expiry date": "Дата окончания",
-        "Not available": "Недоступно",
-        "Session": "Сессия",
-        "Local": "Локальная",
-        "Validity": "Действительность",
-        "Not verified": "Не проверено",
-        "CONTACTS": "КОНТАКТЫ",
-        "Telegram Profile": "Профиль Telegram"
+        "Interface preview only. Settings do not connect to or modify a game.":
+            "Предварительный просмотр. Настройки не подключаются к игре и не изменяют её."
     ]
 
     private let turkish: [String: String] = [
-        "Home": "Ana Sayfa",
-        "Skin": "Görünüm",
-        "Clean": "Temizle",
-        "Misc": "Diğer",
-        "Account": "Hesap",
-        "FREE FIRE · AIM V2": "FREE FIRE · AIM V2",
-        "AIMBOT": "AIMBOT",
-        "VISUAL": "GÖRSEL",
-        "Not set": "Ayarlanmadı",
-        "GAME": "OYUN",
-        "AIM": "NİŞAN",
+        "Home": "Ana Sayfa", "Skin": "Görünüm",
+        "Clean": "Temizle", "Music": "Müzik",
+        "Misc": "Diğer", "Account": "Hesap",
+        "GAME": "OYUN", "AIM": "NİŞAN",
         "MODULES": "MODÜLLER",
-        "Interface preview only. Settings do not connect to or modify a game.": "Yalnızca arayüz önizlemesi. Ayarlar bir oyuna bağlanmaz veya oyunu değiştirmez.",
+        "BODY CONFIGURATION": "BODY AYARLARI",
         "SKIN SETTINGS": "GÖRÜNÜM AYARLARI",
-        "TAKO DARK SKIN": "TAKO DARK SKIN",
-        "Red and black interface": "Kırmızı ve siyah arayüz",
         "APPEARANCE": "GÖRÜNÜM",
+        "COLOR PALETTE": "RENK PALETİ",
+        "CUSTOM BACKGROUND": "ÖZEL DUVAR KAĞIDI",
+        "Choose Wallpaper": "Duvar Kağıdı Seç",
+        "Restore Default Wallpaper": "Varsayılanı Geri Yükle",
+        "Choose accent color": "Vurgu Rengini Seç",
+        "CLEAN CENTER": "TEMİZLEME MERKEZİ",
+        "RESET MODULE SWITCHES": "ANAHTARLARI SIFIRLA",
+        "MISCELLANEOUS": "DİĞER",
+        "LANGUAGE": "DİL",
+        "ACCOUNT": "HESAP",
+        "CONTACTS": "İLETİŞİM",
+        "LOCAL SESSION": "YEREL OTURUM",
+        "Key": "Anahtar", "Copy": "Kopyala",
+        "Verification": "Doğrulama",
+        "Not connected": "Bağlı değil",
+        "Issued": "Veriliş", "Expiry date": "Son kullanma tarihi",
+        "Not available": "Mevcut değil", "Session": "Oturum",
+        "Local": "Yerel", "Validity": "Geçerlilik",
+        "Not verified": "Doğrulanmadı",
+        "Telegram Profile": "Telegram Profili",
         "Dark theme": "Koyu tema",
         "Red effects": "Kırmızı efektler",
         "Glass cards": "Cam kartlar",
         "Smooth animations": "Akıcı animasyonlar",
-        "CLEAN CENTER": "TEMİZLEME MERKEZİ",
-        "INTERFACE CLEANER": "ARAYÜZ TEMİZLEYİCİ",
-        "Manage visual elements of this app.": "Bu uygulamanın görsel öğelerini yönetin.",
-        "RESET MODULE SWITCHES": "ANAHTARLARI SIFIRLA",
-        "This only resets the switches displayed in this interface.": "Bu işlem yalnızca arayüzdeki anahtarları sıfırlar.",
-        "MISCELLANEOUS": "DİĞER",
         "Haptic feedback": "Dokunsal geri bildirim",
         "Sound effects": "Ses efektleri",
         "Compact interface": "Kompakt arayüz",
-        "LANGUAGE": "DİL",
-        "TAKO X DINO • iOS": "TAKO X DINO • iOS",
-        "ACCOUNT": "HESAP",
-        "LOCAL SESSION": "YEREL OTURUM",
-        "Key": "Anahtar",
-        "Copy": "Kopyala",
-        "Verification": "Doğrulama",
-        "Not connected": "Bağlı değil",
-        "Issued": "Veriliş",
-        "Expiry date": "Son kullanma tarihi",
-        "Not available": "Mevcut değil",
-        "Session": "Oturum",
-        "Local": "Yerel",
-        "Validity": "Geçerlilik",
-        "Not verified": "Doğrulanmadı",
-        "CONTACTS": "İLETİŞİM",
-        "Telegram Profile": "Telegram Profili"
+        "Interface preview only. Settings do not connect to or modify a game.":
+            "Yalnızca arayüz önizlemesi. Ayarlar oyuna bağlanmaz veya oyunu değiştirmez."
     ]
 
     private func tr(_ text: String) -> String {
         switch language {
-        case "Русский":
-            return russian[text] ?? text
-        case "Türkçe":
-            return turkish[text] ?? text
-        default:
-            return text
+        case "Русский": return russian[text] ?? text
+        case "Türkçe": return turkish[text] ?? text
+        default: return text
         }
     }
 
-    // MARK: Body
+    // MARK: Main View
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            RedBackground()
+
+            if let image = selectedBackgroundImage {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .ignoresSafeArea()
+                    .overlay(Color.black.opacity(0.55))
+            } else {
+                RedBackground(tint: accentColor)
+            }
 
             VStack(spacing: 0) {
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 20) {
                         header
 
-                        ZStack {
-                            Group {
-                                switch selectedTab {
-                                case .home:
-                                    homePage
-                                case .skin:
-                                    skinPage
-                                case .clean:
-                                    cleanPage
-                                case .misc:
-                                    miscPage
-                                case .account:
-                                    accountPage
-                                }
+                        Group {
+                            switch selectedTab {
+                            case .home: homePage
+                            case .skin: skinPage
+                            case .clean: cleanPage
+                            case .music: musicPage
+                            case .misc: miscPage
+                            case .account: accountPage
                             }
-                            .id(selectedTab)
-                            .transition(.softBlur)
                         }
+                        .id(selectedTab)
+                        .transition(.softBlur)
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 12)
@@ -499,6 +497,30 @@ struct DashboardView: View {
         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: modules)
         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: skinOptions)
         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: miscOptions)
+        .fileImporter(
+            isPresented: $showBodyImporter,
+            allowedContentTypes: [.data],
+            allowsMultipleSelection: false
+        ) { result in
+            importBodyFile(result)
+        }
+        .fileImporter(
+            isPresented: $showMusicImporter,
+            allowedContentTypes: [.audio],
+            allowsMultipleSelection: false
+        ) { result in
+            importMusicFile(result)
+        }
+        .onChange(of: selectedPhoto) { newItem in
+            Task {
+                guard let data = try? await newItem?.loadTransferable(type: Data.self),
+                      let image = UIImage(data: data) else { return }
+
+                await MainActor.run {
+                    selectedBackgroundImage = image
+                }
+            }
+        }
     }
 
     // MARK: Header
@@ -508,7 +530,7 @@ struct DashboardView: View {
             Text(tr(selectedTab.rawValue).uppercased())
                 .font(.system(size: 10, weight: .black))
                 .tracking(5)
-                .foregroundStyle(red)
+                .foregroundStyle(accentColor)
 
             Text("TAKO X DINO")
                 .font(.system(size: 30, weight: .bold))
@@ -570,9 +592,111 @@ struct DashboardView: View {
                 .overlay(RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.12)))
             }
 
+            bodyFileCard
+
             Text(tr("Interface preview only. Settings do not connect to or modify a game."))
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.white.opacity(0.4))
+        }
+    }
+
+    // MARK: Body File Card
+
+    private var bodyFileCard: some View {
+        glassCard {
+            VStack(alignment: .leading, spacing: 15) {
+                sectionTitle("BODY CONFIGURATION")
+
+                HStack(spacing: 12) {
+                    Image(systemName: "doc.zipper")
+                        .font(.system(size: 26))
+                        .foregroundStyle(accentColor)
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("AIM BODY.3105")
+                            .font(.system(size: 14, weight: .bold))
+
+                        Text(bodyFileName)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.45))
+                            .lineLimit(1)
+                    }
+
+                    Spacer()
+                }
+
+                Text(bodyFileStatus)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.7))
+
+                Button {
+                    showBodyImporter = true
+                } label: {
+                    Label("Import .3105 File", systemImage: "folder")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity)
+                        .padding(15)
+                        .background(.white, in: RoundedRectangle(cornerRadius: 13))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    bodyFileData = nil
+                    bodyFileName = "No file selected"
+                    bodyFileStatus = "Original app settings restored"
+                    modules["Body"] = false
+                } label: {
+                    Label("Restore Originals", systemImage: "arrow.counterclockwise")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(15)
+                        .background(accentColor.opacity(0.7), in: RoundedRectangle(cornerRadius: 13))
+                }
+                .buttonStyle(.plain)
+
+                Text("The imported file is stored as data only. It is not executed or injected into a game.")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.4))
+            }
+        }
+    }
+
+    private func importBodyFile(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            guard let url = urls.first else { return }
+
+            guard url.pathExtension.lowercased() == "3105" else {
+                bodyFileStatus = "Unsupported file extension"
+                return
+            }
+
+            let access = url.startAccessingSecurityScopedResource()
+            defer {
+                if access {
+                    url.stopAccessingSecurityScopedResource()
+                }
+            }
+
+            do {
+                let data = try Data(contentsOf: url)
+
+                guard data.count <= 20 * 1024 * 1024 else {
+                    bodyFileStatus = "File is too large"
+                    return
+                }
+
+                bodyFileData = data
+                bodyFileName = url.lastPathComponent
+                bodyFileStatus = "Imported successfully · \(data.count) bytes"
+            } catch {
+                bodyFileStatus = "Import failed"
+            }
+
+        case .failure:
+            bodyFileStatus = "Import cancelled"
         }
     }
 
@@ -586,10 +710,10 @@ struct DashboardView: View {
                 VStack(alignment: .leading, spacing: 15) {
                     HStack {
                         VStack(alignment: .leading, spacing: 5) {
-                            Text(tr("TAKO DARK SKIN"))
+                            Text("TAKO DARK SKIN")
                                 .font(.system(size: 18, weight: .black))
 
-                            Text(tr("Red and black interface"))
+                            Text("Red and black interface")
                                 .font(.system(size: 11))
                                 .foregroundStyle(.white.opacity(0.45))
                         }
@@ -598,13 +722,13 @@ struct DashboardView: View {
 
                         Image(systemName: "paintpalette.fill")
                             .font(.system(size: 30))
-                            .foregroundStyle(red)
+                            .foregroundStyle(accentColor)
                     }
 
                     Rectangle()
                         .fill(
                             LinearGradient(
-                                colors: [.black, red.opacity(0.8), .black],
+                                colors: [.black, accentColor.opacity(0.8), .black],
                                 startPoint: .leading,
                                 endPoint: .trailing
                             )
@@ -619,6 +743,64 @@ struct DashboardView: View {
             ForEach(Array(skinOptions.keys.sorted()), id: \.self) { name in
                 optionRow(name, value: binding(for: name, in: $skinOptions))
             }
+
+            sectionTitle("COLOR PALETTE")
+
+            glassCard {
+                VStack(alignment: .leading, spacing: 15) {
+                    Text(tr("Choose accent color"))
+                        .font(.system(size: 13, weight: .semibold))
+
+                    HStack(spacing: 12) {
+                        ForEach(palette.indices, id: \.self) { index in
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    accentIndex = index
+                                }
+                            } label: {
+                                Circle()
+                                    .fill(palette[index])
+                                    .frame(width: 31, height: 31)
+                                    .overlay {
+                                        if accentIndex == index {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 11, weight: .black))
+                                                .foregroundStyle(index == 7 ? .black : .white)
+                                        }
+                                    }
+                                    .overlay {
+                                        Circle().stroke(.white.opacity(0.3), lineWidth: 1)
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            sectionTitle("CUSTOM BACKGROUND")
+
+            glassCard {
+                VStack(spacing: 14) {
+                    PhotosPicker(selection: $selectedPhoto, matching: .images) {
+                        Label(tr("Choose Wallpaper"), systemImage: "photo")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(15)
+                            .background(accentColor.opacity(0.7), in: RoundedRectangle(cornerRadius: 13))
+                    }
+
+                    Button {
+                        selectedBackgroundImage = nil
+                        selectedPhoto = nil
+                    } label: {
+                        Text(tr("Restore Default Wallpaper"))
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.7))
+                    }
+                }
+            }
         }
     }
 
@@ -632,19 +814,19 @@ struct DashboardView: View {
                 VStack(spacing: 15) {
                     Image(systemName: "bolt.circle.fill")
                         .font(.system(size: 55))
-                        .foregroundStyle(red)
+                        .foregroundStyle(accentColor)
 
-                    Text(tr("INTERFACE CLEANER"))
+                    Text("INTERFACE CLEANER")
                         .font(.system(size: 17, weight: .black))
                         .tracking(1)
 
-                    Text(tr("Manage visual elements of this app."))
+                    Text("Manage visual elements of this app.")
                         .font(.system(size: 11))
                         .foregroundStyle(.white.opacity(0.45))
                         .multilineTextAlignment(.center)
 
                     Button {
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                        withAnimation {
                             modules = modules.mapValues { _ in false }
                         }
                     } label: {
@@ -653,16 +835,123 @@ struct DashboardView: View {
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 16)
-                            .background(red.opacity(0.8), in: RoundedRectangle(cornerRadius: 13))
+                            .background(accentColor.opacity(0.8), in: RoundedRectangle(cornerRadius: 13))
                     }
                     .buttonStyle(.plain)
                 }
                 .frame(maxWidth: .infinity)
             }
 
-            Text(tr("This only resets the switches displayed in this interface."))
+            Text("This only resets the switches displayed in this interface.")
                 .font(.system(size: 10))
                 .foregroundStyle(.white.opacity(0.4))
+        }
+    }
+
+    // MARK: Music
+
+    private var musicPage: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            sectionTitle("MUSIC PLAYER")
+
+            glassCard {
+                VStack(spacing: 20) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 25)
+                            .fill(
+                                LinearGradient(
+                                    colors: [accentColor.opacity(0.8), .black],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .frame(height: 180)
+
+                        Image(systemName: "waveform")
+                            .font(.system(size: 65))
+                            .foregroundStyle(.white)
+                    }
+
+                    Text(musicName)
+                        .font(.system(size: 15, weight: .bold))
+                        .lineLimit(1)
+
+                    HStack(spacing: 35) {
+                        Button {
+                            if isPlaying {
+                                audioPlayer?.pause()
+                                isPlaying = false
+                            } else if audioPlayer?.play() == true {
+                                isPlaying = true
+                            }
+                        } label: {
+                            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 25))
+                                .foregroundStyle(.white)
+                                .frame(width: 65, height: 65)
+                                .background(accentColor, in: Circle())
+                        }
+
+                        Button {
+                            audioPlayer?.stop()
+                            audioPlayer = nil
+                            musicName = "No track selected"
+                            isPlaying = false
+                        } label: {
+                            Image(systemName: "stop.fill")
+                                .font(.system(size: 20))
+                                .foregroundStyle(.white.opacity(0.8))
+                        }
+                    }
+
+                    Button {
+                        showMusicImporter = true
+                    } label: {
+                        Label("Choose Music", systemImage: "folder")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.black)
+                            .frame(maxWidth: .infinity)
+                            .padding(15)
+                            .background(.white, in: RoundedRectangle(cornerRadius: 13))
+                    }
+                }
+            }
+
+            Text("Choose an audio file stored on your device.")
+                .font(.system(size: 10))
+                .foregroundStyle(.white.opacity(0.4))
+        }
+    }
+
+    private func importMusicFile(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            guard let url = urls.first else { return }
+
+            let access = url.startAccessingSecurityScopedResource()
+            defer {
+                if access {
+                    url.stopAccessingSecurityScopedResource()
+                }
+            }
+
+            do {
+                let data = try Data(contentsOf: url)
+                let player = try AVAudioPlayer(data: data)
+
+                audioPlayer?.stop()
+                audioPlayer = player
+                musicName = url.deletingPathExtension().lastPathComponent
+
+                player.prepareToPlay()
+                isPlaying = player.play()
+            } catch {
+                musicName = "Unable to play this file"
+                isPlaying = false
+            }
+
+        case .failure:
+            musicName = "Music selection cancelled"
         }
     }
 
@@ -681,14 +970,14 @@ struct DashboardView: View {
             glassCard {
                 HStack {
                     Image(systemName: "info.circle.fill")
-                        .foregroundStyle(red)
+                        .foregroundStyle(accentColor)
 
                     Text("TAKO X DINO • iOS")
                         .font(.system(size: 12, weight: .bold))
 
                     Spacer()
 
-                    Text("v1.0")
+                    Text("v1.1")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.white.opacity(0.4))
                 }
@@ -707,12 +996,12 @@ struct DashboardView: View {
                     HStack(spacing: 15) {
                         ZStack {
                             RoundedRectangle(cornerRadius: 16)
-                                .fill(red.opacity(0.16))
+                                .fill(accentColor.opacity(0.16))
                                 .frame(width: 76, height: 76)
 
                             Image(systemName: "bolt.fill")
                                 .font(.system(size: 32, weight: .black))
-                                .foregroundStyle(red)
+                                .foregroundStyle(accentColor)
                         }
 
                         VStack(alignment: .leading, spacing: 7) {
@@ -779,29 +1068,17 @@ struct DashboardView: View {
 
             sectionTitle("CONTACTS")
 
-            // Correct Telegram destinations:
-            // Dino -> dinoarchivecore
-            // Tako -> mrll33
+            linkRow("Dino", subtitle: "Telegram Profile",
+                    url: "https://t.me/dinoarchivecore")
 
-            linkRow(
-                "Dino",
-                subtitle: "Telegram Profile",
-                url: "https://t.me/dinoarchivecore"
-            )
-
-            linkRow(
-                "Tako",
-                subtitle: "Telegram Profile",
-                url: "https://t.me/mrll33"
-            )
-
-            sectionTitle("LANGUAGE")
+            linkRow("Tako", subtitle: "Telegram Profile",
+                    url: "https://t.me/mrll33")
 
             languageCard
         }
     }
 
-    // MARK: Language Card
+    // MARK: Language
 
     private var languageCard: some View {
         glassCard {
@@ -809,17 +1086,9 @@ struct DashboardView: View {
                 sectionTitle("LANGUAGE")
 
                 Menu {
-                    Button("English") {
-                        changeLanguage(to: "English")
-                    }
-
-                    Button("Русский") {
-                        changeLanguage(to: "Русский")
-                    }
-
-                    Button("Türkçe") {
-                        changeLanguage(to: "Türkçe")
-                    }
+                    Button("English") { changeLanguage(to: "English") }
+                    Button("Русский") { changeLanguage(to: "Русский") }
+                    Button("Türkçe") { changeLanguage(to: "Türkçe") }
                 } label: {
                     HStack {
                         Text(language)
@@ -828,7 +1097,7 @@ struct DashboardView: View {
                         Spacer()
 
                         Image(systemName: "chevron.down")
-                            .foregroundStyle(red)
+                            .foregroundStyle(accentColor)
                     }
                     .padding(14)
                     .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
@@ -843,7 +1112,7 @@ struct DashboardView: View {
         }
     }
 
-    // MARK: Key
+    // MARK: Helpers
 
     private var maskedKey: String {
         guard accessKey.count > 6 else {
@@ -853,8 +1122,6 @@ struct DashboardView: View {
         return String(repeating: "•", count: max(0, accessKey.count - 4))
             + accessKey.suffix(4)
     }
-
-    // MARK: Bottom Navigation
 
     private var bottomBar: some View {
         HStack(spacing: 0) {
@@ -877,9 +1144,7 @@ struct DashboardView: View {
                         Text(tr(tab.rawValue))
                             .font(.system(size: 10, weight: .semibold))
                     }
-                    .foregroundStyle(
-                        selectedTab == tab ? .white : .white.opacity(0.4)
-                    )
+                    .foregroundStyle(selectedTab == tab ? .white : .white.opacity(0.4))
                     .frame(maxWidth: .infinity)
                     .frame(height: 68)
                     .background {
@@ -891,7 +1156,6 @@ struct DashboardView: View {
                                         .fill(.white)
                                         .frame(width: 38, height: 4)
                                 }
-                                .transition(.opacity.combined(with: .scale(scale: 0.92)))
                         }
                     }
                 }
@@ -906,8 +1170,6 @@ struct DashboardView: View {
         .padding(.bottom, 5)
         .background(.black.opacity(0.65))
     }
-
-    // MARK: Reusable Components
 
     private func glassCard<Content: View>(
         @ViewBuilder content: () -> Content
@@ -945,6 +1207,8 @@ struct DashboardView: View {
         .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 17))
     }
 
+    @Namespace private var selectionNamespace
+
     private func selectionBar(
         options: [String],
         selected: Binding<String>
@@ -958,11 +1222,7 @@ struct DashboardView: View {
                 } label: {
                     Text(option)
                         .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(
-                            selected.wrappedValue == option
-                                ? .black
-                                : .white.opacity(0.55)
-                        )
+                        .foregroundStyle(selected.wrappedValue == option ? .black : .white.opacity(0.55))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 15)
                         .background {
@@ -984,8 +1244,6 @@ struct DashboardView: View {
         .overlay(Capsule().stroke(.white.opacity(0.12)))
     }
 
-    @Namespace private var selectionNamespace
-
     private func moduleRow(_ name: String) -> some View {
         HStack {
             Text(tr(name))
@@ -1006,7 +1264,7 @@ struct DashboardView: View {
                 )
             )
             .labelsHidden()
-            .tint(red)
+            .tint(accentColor)
         }
         .padding(.horizontal, 17)
         .frame(height: 61)
@@ -1019,19 +1277,9 @@ struct DashboardView: View {
 
             Spacer()
 
-            Toggle(
-                "",
-                isOn: Binding(
-                    get: { value.wrappedValue },
-                    set: { newValue in
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
-                            value.wrappedValue = newValue
-                        }
-                    }
-                )
-            )
-            .labelsHidden()
-            .tint(red)
+            Toggle("", isOn: value)
+                .labelsHidden()
+                .tint(accentColor)
         }
         .padding(16)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 17))
@@ -1078,12 +1326,9 @@ struct DashboardView: View {
                     HStack(spacing: 14) {
                         Image(systemName: "paperplane.fill")
                             .font(.system(size: 19, weight: .bold))
-                            .foregroundStyle(red)
+                            .foregroundStyle(accentColor)
                             .frame(width: 43, height: 43)
-                            .background(
-                                red.opacity(0.13),
-                                in: RoundedRectangle(cornerRadius: 13)
-                            )
+                            .background(accentColor.opacity(0.13), in: RoundedRectangle(cornerRadius: 13))
 
                         VStack(alignment: .leading, spacing: 6) {
                             Text(title)
@@ -1099,13 +1344,10 @@ struct DashboardView: View {
 
                         Image(systemName: "arrow.up.right")
                             .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(red)
+                            .foregroundStyle(accentColor)
                     }
                     .padding(16)
-                    .background(
-                        .ultraThinMaterial,
-                        in: RoundedRectangle(cornerRadius: 19)
-                    )
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 19))
                     .overlay(
                         RoundedRectangle(cornerRadius: 19)
                             .stroke(.white.opacity(0.13), lineWidth: 1)
