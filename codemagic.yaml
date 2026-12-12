@@ -1,0 +1,50 @@
+
+workflows:
+  ios-unsigned:
+    name: TAKO X DINO - Unsigned IPA
+    max_build_duration: 60
+
+    instance_type: mac_mini_m2
+
+    environment:
+      xcode: latest
+
+    scripts:
+      - name: Install XcodeGen
+        script: |
+          brew install xcodegen
+
+      - name: Generate Xcode project
+        script: |
+          cd "ТАКОООО"
+          xcodegen generate --spec project.yml
+
+      - name: Build unsigned iOS app
+        script: |
+          cd "ТАКОООО"
+          xcodebuild \
+            -project TAKOXDINO.xcodeproj \
+            -scheme TAKOXDINO \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package unsigned IPA
+        script: |
+          mkdir -p Payload
+
+          APP_PATH=$(find "ТАКОООО/build/Build/Products/Release-iphoneos" \
+            -maxdepth 1 -name "*.app" -print -quit)
+
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: App not found"
+            exit 1
+          fi
+
+          cp -R "$APP_PATH" Payload/
+          zip -r TAKO-X-DINO-unsigned.ipa Payload
+
+    artifacts:
+      - TAKO-X-DINO-unsigned.ipa
