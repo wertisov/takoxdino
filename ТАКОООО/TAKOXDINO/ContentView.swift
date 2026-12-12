@@ -1,4 +1,3 @@
-
 import SwiftUI
 import Security
 import UIKit
@@ -26,7 +25,7 @@ struct ContentView: View {
     }
 }
 
-// MARK: - Login
+// MARK: - Login (unchanged)
 
 private struct LoginView: View {
     let onLaunch: (String) -> Void
@@ -158,6 +157,7 @@ private struct LoginView: View {
                     .padding(.top, 18)
 
                 Spacer()
+
                 Text("TAKO X DINO • iOS")
                     .font(.system(size: 9, weight: .bold))
                     .tracking(2)
@@ -225,7 +225,6 @@ private enum KeyStore {
 // MARK: - Colors
 
 private let red = Color(red: 1, green: 0.025, blue: 0.035)
-private let cardColor = Color(red: 0.075, green: 0.075, blue: 0.08)
 
 // MARK: - Background
 
@@ -239,29 +238,57 @@ private struct RedBackground: View {
                     .fill(red.opacity(0.45))
                     .frame(width: 240, height: 240)
                     .blur(radius: 90)
-                    .position(x: proxy.size.width * 0.05,
-                              y: proxy.size.height * 0.18)
+                    .position(
+                        x: proxy.size.width * 0.05,
+                        y: proxy.size.height * 0.18
+                    )
 
                 Circle()
                     .fill(red.opacity(0.35))
                     .frame(width: 270, height: 270)
                     .blur(radius: 100)
-                    .position(x: proxy.size.width * 0.95,
-                              y: proxy.size.height * 0.55)
+                    .position(
+                        x: proxy.size.width * 0.95,
+                        y: proxy.size.height * 0.55
+                    )
 
                 Circle()
                     .fill(red.opacity(0.25))
                     .frame(width: 220, height: 220)
                     .blur(radius: 90)
-                    .position(x: proxy.size.width * 0.25,
-                              y: proxy.size.height * 0.9)
+                    .position(
+                        x: proxy.size.width * 0.25,
+                        y: proxy.size.height * 0.9
+                    )
             }
         }
         .ignoresSafeArea()
     }
 }
 
-// MARK: - Dashboard
+// MARK: - Blur Transition
+
+private struct BlurFadeModifier: ViewModifier {
+    var blur: CGFloat
+    var opacity: Double
+
+    func body(content: Content) -> some View {
+        content
+            .blur(radius: blur)
+            .opacity(opacity)
+    }
+}
+
+private extension AnyTransition {
+    static var softBlur: AnyTransition {
+        .modifier(
+            active: BlurFadeModifier(blur: 7, opacity: 0),
+            identity: BlurFadeModifier(blur: 0, opacity: 1)
+        )
+    }
+}
+
+// MARK: - Dashboard Tabs
 
 private enum DashboardTab: String, CaseIterable {
     case home = "Home"
@@ -281,12 +308,15 @@ private enum DashboardTab: String, CaseIterable {
     }
 }
 
+// MARK: - Dashboard
+
 struct DashboardView: View {
     let accessKey: String
 
     @State private var selectedTab: DashboardTab = .home
     @State private var selectedGame = "Free Fire"
     @State private var selectedAim = "Aim V2"
+    @State private var language = "English"
 
     @State private var modules: [String: Bool] = [
         "Aimlock": false,
@@ -311,7 +341,120 @@ struct DashboardView: View {
         "Compact interface": false
     ]
 
-    @State private var language = "English"
+    // MARK: Localization
+
+    private let russian: [String: String] = [
+        "Home": "Главная",
+        "Skin": "Скин",
+        "Clean": "Очистка",
+        "Misc": "Разное",
+        "Account": "Аккаунт",
+        "FREE FIRE · AIM V2": "FREE FIRE · AIM V2",
+        "AIMBOT": "АИМ",
+        "VISUAL": "ВИЗУАЛ",
+        "Not set": "Не настроено",
+        "GAME": "ИГРА",
+        "AIM": "ПРИЦЕЛ",
+        "MODULES": "МОДУЛИ",
+        "Interface preview only. Settings do not connect to or modify a game.": "Только предварительный просмотр интерфейса. Настройки не подключаются к игре и не изменяют её.",
+        "SKIN SETTINGS": "НАСТРОЙКИ СКИНА",
+        "TAKO DARK SKIN": "TAKO DARK SKIN",
+        "Red and black interface": "Красно-чёрный интерфейс",
+        "APPEARANCE": "ВНЕШНИЙ ВИД",
+        "Dark theme": "Тёмная тема",
+        "Red effects": "Красные эффекты",
+        "Glass cards": "Стеклянные карточки",
+        "Smooth animations": "Плавная анимация",
+        "CLEAN CENTER": "ЦЕНТР ОЧИСТКИ",
+        "INTERFACE CLEANER": "ОЧИСТКА ИНТЕРФЕЙСА",
+        "Manage visual elements of this app.": "Управление визуальными элементами приложения.",
+        "RESET MODULE SWITCHES": "СБРОСИТЬ ПЕРЕКЛЮЧАТЕЛИ",
+        "This only resets the switches displayed in this interface.": "Это сбрасывает только переключатели в интерфейсе.",
+        "MISCELLANEOUS": "ДОПОЛНИТЕЛЬНО",
+        "Haptic feedback": "Тактильный отклик",
+        "Sound effects": "Звуковые эффекты",
+        "Compact interface": "Компактный интерфейс",
+        "LANGUAGE": "ЯЗЫК",
+        "TAKO X DINO • iOS": "TAKO X DINO • iOS",
+        "ACCOUNT": "АККАУНТ",
+        "LOCAL SESSION": "ЛОКАЛЬНАЯ СЕССИЯ",
+        "Key": "Ключ",
+        "Copy": "Копировать",
+        "Verification": "Проверка",
+        "Not connected": "Не подключено",
+        "Issued": "Выдан",
+        "Expiry date": "Дата окончания",
+        "Not available": "Недоступно",
+        "Session": "Сессия",
+        "Local": "Локальная",
+        "Validity": "Действительность",
+        "Not verified": "Не проверено",
+        "CONTACTS": "КОНТАКТЫ",
+        "Telegram Profile": "Профиль Telegram"
+    ]
+
+    private let turkish: [String: String] = [
+        "Home": "Ana Sayfa",
+        "Skin": "Görünüm",
+        "Clean": "Temizle",
+        "Misc": "Diğer",
+        "Account": "Hesap",
+        "FREE FIRE · AIM V2": "FREE FIRE · AIM V2",
+        "AIMBOT": "AIMBOT",
+        "VISUAL": "GÖRSEL",
+        "Not set": "Ayarlanmadı",
+        "GAME": "OYUN",
+        "AIM": "NİŞAN",
+        "MODULES": "MODÜLLER",
+        "Interface preview only. Settings do not connect to or modify a game.": "Yalnızca arayüz önizlemesi. Ayarlar bir oyuna bağlanmaz veya oyunu değiştirmez.",
+        "SKIN SETTINGS": "GÖRÜNÜM AYARLARI",
+        "TAKO DARK SKIN": "TAKO DARK SKIN",
+        "Red and black interface": "Kırmızı ve siyah arayüz",
+        "APPEARANCE": "GÖRÜNÜM",
+        "Dark theme": "Koyu tema",
+        "Red effects": "Kırmızı efektler",
+        "Glass cards": "Cam kartlar",
+        "Smooth animations": "Akıcı animasyonlar",
+        "CLEAN CENTER": "TEMİZLEME MERKEZİ",
+        "INTERFACE CLEANER": "ARAYÜZ TEMİZLEYİCİ",
+        "Manage visual elements of this app.": "Bu uygulamanın görsel öğelerini yönetin.",
+        "RESET MODULE SWITCHES": "ANAHTARLARI SIFIRLA",
+        "This only resets the switches displayed in this interface.": "Bu işlem yalnızca arayüzdeki anahtarları sıfırlar.",
+        "MISCELLANEOUS": "DİĞER",
+        "Haptic feedback": "Dokunsal geri bildirim",
+        "Sound effects": "Ses efektleri",
+        "Compact interface": "Kompakt arayüz",
+        "LANGUAGE": "DİL",
+        "TAKO X DINO • iOS": "TAKO X DINO • iOS",
+        "ACCOUNT": "HESAP",
+        "LOCAL SESSION": "YEREL OTURUM",
+        "Key": "Anahtar",
+        "Copy": "Kopyala",
+        "Verification": "Doğrulama",
+        "Not connected": "Bağlı değil",
+        "Issued": "Veriliş",
+        "Expiry date": "Son kullanma tarihi",
+        "Not available": "Mevcut değil",
+        "Session": "Oturum",
+        "Local": "Yerel",
+        "Validity": "Geçerlilik",
+        "Not verified": "Doğrulanmadı",
+        "CONTACTS": "İLETİŞİM",
+        "Telegram Profile": "Telegram Profili"
+    ]
+
+    private func tr(_ text: String) -> String {
+        switch language {
+        case "Русский":
+            return russian[text] ?? text
+        case "Türkçe":
+            return turkish[text] ?? text
+        default:
+            return text
+        }
+    }
+
+    // MARK: Body
 
     var body: some View {
         ZStack {
@@ -323,17 +466,23 @@ struct DashboardView: View {
                     VStack(alignment: .leading, spacing: 20) {
                         header
 
-                        switch selectedTab {
-                        case .home:
-                            homePage
-                        case .skin:
-                            skinPage
-                        case .clean:
-                            cleanPage
-                        case .misc:
-                            miscPage
-                        case .account:
-                            accountPage
+                        ZStack {
+                            Group {
+                                switch selectedTab {
+                                case .home:
+                                    homePage
+                                case .skin:
+                                    skinPage
+                                case .clean:
+                                    cleanPage
+                                case .misc:
+                                    miscPage
+                                case .account:
+                                    accountPage
+                                }
+                            }
+                            .id(selectedTab)
+                            .transition(.softBlur)
                         }
                     }
                     .padding(.horizontal, 20)
@@ -347,13 +496,16 @@ struct DashboardView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .animation(.spring(response: 0.35, dampingFraction: 0.86), value: modules)
+        .animation(.spring(response: 0.35, dampingFraction: 0.86), value: skinOptions)
+        .animation(.spring(response: 0.35, dampingFraction: 0.86), value: miscOptions)
     }
 
     // MARK: Header
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(selectedTab.rawValue.uppercased())
+            Text(tr(selectedTab.rawValue).uppercased())
                 .font(.system(size: 10, weight: .black))
                 .tracking(5)
                 .foregroundStyle(red)
@@ -406,8 +558,10 @@ struct DashboardView: View {
                 VStack(spacing: 0) {
                     ForEach(Array(modules.keys.sorted()), id: \.self) { name in
                         moduleRow(name)
+
                         if name != modules.keys.sorted().last {
-                            Divider().overlay(.white.opacity(0.08))
+                            Divider()
+                                .overlay(.white.opacity(0.08))
                                 .padding(.leading, 18)
                         }
                     }
@@ -416,7 +570,7 @@ struct DashboardView: View {
                 .overlay(RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.12)))
             }
 
-            Text("Interface preview only. Settings do not connect to or modify a game.")
+            Text(tr("Interface preview only. Settings do not connect to or modify a game."))
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.white.opacity(0.4))
         }
@@ -432,9 +586,10 @@ struct DashboardView: View {
                 VStack(alignment: .leading, spacing: 15) {
                     HStack {
                         VStack(alignment: .leading, spacing: 5) {
-                            Text("TAKO DARK SKIN")
+                            Text(tr("TAKO DARK SKIN"))
                                 .font(.system(size: 18, weight: .black))
-                            Text("Red and black interface")
+
+                            Text(tr("Red and black interface"))
                                 .font(.system(size: 11))
                                 .foregroundStyle(.white.opacity(0.45))
                         }
@@ -479,19 +634,21 @@ struct DashboardView: View {
                         .font(.system(size: 55))
                         .foregroundStyle(red)
 
-                    Text("INTERFACE CLEANER")
+                    Text(tr("INTERFACE CLEANER"))
                         .font(.system(size: 17, weight: .black))
                         .tracking(1)
 
-                    Text("Manage visual elements of this app.")
+                    Text(tr("Manage visual elements of this app."))
                         .font(.system(size: 11))
                         .foregroundStyle(.white.opacity(0.45))
                         .multilineTextAlignment(.center)
 
                     Button {
-                        modules = modules.mapValues { _ in false }
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                            modules = modules.mapValues { _ in false }
+                        }
                     } label: {
-                        Text("RESET MODULE SWITCHES")
+                        Text(tr("RESET MODULE SWITCHES"))
                             .font(.system(size: 12, weight: .black))
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
@@ -503,7 +660,7 @@ struct DashboardView: View {
                 .frame(maxWidth: .infinity)
             }
 
-            Text("This only resets the switches displayed in this interface.")
+            Text(tr("This only resets the switches displayed in this interface."))
                 .font(.system(size: 10))
                 .foregroundStyle(.white.opacity(0.4))
         }
@@ -519,27 +676,7 @@ struct DashboardView: View {
                 optionRow(name, value: binding(for: name, in: $miscOptions))
             }
 
-            glassCard {
-                VStack(alignment: .leading, spacing: 12) {
-                    sectionTitle("LANGUAGE")
-
-                    Menu {
-                        Button("English") { language = "English" }
-                        Button("Русский") { language = "Русский" }
-                        Button("Türkçe") { language = "Türkçe" }
-                    } label: {
-                        HStack {
-                            Text(language)
-                                .foregroundStyle(.white)
-                            Spacer()
-                            Image(systemName: "chevron.down")
-                                .foregroundStyle(red)
-                        }
-                        .padding(14)
-                        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-                    }
-                }
-            }
+            languageCard
 
             glassCard {
                 HStack {
@@ -582,7 +719,7 @@ struct DashboardView: View {
                             Text("TAKO X DINO")
                                 .font(.system(size: 21, weight: .bold))
 
-                            Text("LOCAL SESSION")
+                            Text(tr("LOCAL SESSION"))
                                 .font(.system(size: 10, weight: .black))
                                 .tracking(3)
                                 .foregroundStyle(.white.opacity(0.5))
@@ -593,7 +730,7 @@ struct DashboardView: View {
 
                     HStack {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("Key")
+                            Text(tr("Key"))
                                 .font(.system(size: 11))
                                 .foregroundStyle(.white.opacity(0.5))
 
@@ -606,7 +743,7 @@ struct DashboardView: View {
                         Button {
                             UIPasteboard.general.string = accessKey
                         } label: {
-                            Text("Copy")
+                            Text(tr("Copy"))
                                 .font(.system(size: 13, weight: .bold))
                                 .foregroundStyle(.white)
                         }
@@ -614,9 +751,9 @@ struct DashboardView: View {
 
                     VStack(alignment: .leading, spacing: 9) {
                         HStack {
-                            Text("Verification")
+                            Text(tr("Verification"))
                             Spacer()
-                            Text("Not connected")
+                            Text(tr("Not connected"))
                                 .foregroundStyle(.white.opacity(0.5))
                         }
                         .font(.system(size: 12, weight: .medium))
@@ -642,37 +779,71 @@ struct DashboardView: View {
 
             sectionTitle("CONTACTS")
 
-            linkRow(
-                "Dino",
-                subtitle: "Telegram Profile",
-                url: "https://t.me/mrll33"
-            )
+            // Correct Telegram destinations:
+            // Dino -> dinoarchivecore
+            // Tako -> mrll33
 
             linkRow(
-                "Taco",
+                "Dino",
                 subtitle: "Telegram Profile",
                 url: "https://t.me/dinoarchivecore"
             )
 
+            linkRow(
+                "Tako",
+                subtitle: "Telegram Profile",
+                url: "https://t.me/mrll33"
+            )
+
             sectionTitle("LANGUAGE")
 
-            glassCard {
+            languageCard
+        }
+    }
+
+    // MARK: Language Card
+
+    private var languageCard: some View {
+        glassCard {
+            VStack(alignment: .leading, spacing: 12) {
+                sectionTitle("LANGUAGE")
+
                 Menu {
-                    Button("English") { language = "English" }
-                    Button("Русский") { language = "Русский" }
-                    Button("Türkçe") { language = "Türkçe" }
+                    Button("English") {
+                        changeLanguage(to: "English")
+                    }
+
+                    Button("Русский") {
+                        changeLanguage(to: "Русский")
+                    }
+
+                    Button("Türkçe") {
+                        changeLanguage(to: "Türkçe")
+                    }
                 } label: {
                     HStack {
                         Text(language)
+                            .foregroundStyle(.white)
+
                         Spacer()
+
                         Image(systemName: "chevron.down")
                             .foregroundStyle(red)
                     }
-                    .foregroundStyle(.white)
+                    .padding(14)
+                    .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
                 }
             }
         }
     }
+
+    private func changeLanguage(to newLanguage: String) {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            language = newLanguage
+        }
+    }
+
+    // MARK: Key
 
     private var maskedKey: String {
         guard accessKey.count > 6 else {
@@ -689,18 +860,26 @@ struct DashboardView: View {
         HStack(spacing: 0) {
             ForEach(DashboardTab.allCases, id: \.self) { tab in
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
+                    guard selectedTab != tab else { return }
+
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
                         selectedTab = tab
+                    }
+
+                    if miscOptions["Haptic feedback"] == true {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     }
                 } label: {
                     VStack(spacing: 7) {
                         Image(systemName: tab.icon)
                             .font(.system(size: 19, weight: .medium))
 
-                        Text(tab.rawValue)
+                        Text(tr(tab.rawValue))
                             .font(.system(size: 10, weight: .semibold))
                     }
-                    .foregroundStyle(selectedTab == tab ? .white : .white.opacity(0.4))
+                    .foregroundStyle(
+                        selectedTab == tab ? .white : .white.opacity(0.4)
+                    )
                     .frame(maxWidth: .infinity)
                     .frame(height: 68)
                     .background {
@@ -712,6 +891,7 @@ struct DashboardView: View {
                                         .fill(.white)
                                         .frame(width: 38, height: 4)
                                 }
+                                .transition(.opacity.combined(with: .scale(scale: 0.92)))
                         }
                     }
                 }
@@ -743,7 +923,7 @@ struct DashboardView: View {
     }
 
     private func sectionTitle(_ title: String) -> some View {
-        Text(title)
+        Text(tr(title))
             .font(.system(size: 11, weight: .black))
             .tracking(3)
             .foregroundStyle(.white.opacity(0.8))
@@ -751,12 +931,12 @@ struct DashboardView: View {
 
     private func smallStatus(_ title: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title)
+            Text(tr(title))
                 .font(.system(size: 10, weight: .black))
                 .tracking(2)
                 .foregroundStyle(.white.opacity(0.5))
 
-            Text(value)
+            Text(tr(value))
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(.white.opacity(0.7))
         }
@@ -772,18 +952,27 @@ struct DashboardView: View {
         HStack(spacing: 4) {
             ForEach(options, id: \.self) { option in
                 Button {
-                    selected.wrappedValue = option
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
+                        selected.wrappedValue = option
+                    }
                 } label: {
                     Text(option)
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(
-                            selected.wrappedValue == option ? .black : .white.opacity(0.55)
+                            selected.wrappedValue == option
+                                ? .black
+                                : .white.opacity(0.55)
                         )
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 15)
                         .background {
                             if selected.wrappedValue == option {
-                                Capsule().fill(.white)
+                                Capsule()
+                                    .fill(.white)
+                                    .matchedGeometryEffect(
+                                        id: "selection-\(options.joined())",
+                                        in: selectionNamespace
+                                    )
                             }
                         }
                 }
@@ -795,9 +984,11 @@ struct DashboardView: View {
         .overlay(Capsule().stroke(.white.opacity(0.12)))
     }
 
+    @Namespace private var selectionNamespace
+
     private func moduleRow(_ name: String) -> some View {
         HStack {
-            Text(name)
+            Text(tr(name))
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.white)
 
@@ -807,7 +998,11 @@ struct DashboardView: View {
                 "",
                 isOn: Binding(
                     get: { modules[name] ?? false },
-                    set: { modules[name] = $0 }
+                    set: { newValue in
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
+                            modules[name] = newValue
+                        }
+                    }
                 )
             )
             .labelsHidden()
@@ -819,14 +1014,24 @@ struct DashboardView: View {
 
     private func optionRow(_ name: String, value: Binding<Bool>) -> some View {
         HStack {
-            Text(name)
+            Text(tr(name))
                 .font(.system(size: 14, weight: .semibold))
 
             Spacer()
 
-            Toggle("", isOn: value)
-                .labelsHidden()
-                .tint(red)
+            Toggle(
+                "",
+                isOn: Binding(
+                    get: { value.wrappedValue },
+                    set: { newValue in
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
+                            value.wrappedValue = newValue
+                        }
+                    }
+                )
+            )
+            .labelsHidden()
+            .tint(red)
         }
         .padding(16)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 17))
@@ -845,12 +1050,12 @@ struct DashboardView: View {
 
     private func accountInfoRow(_ title: String, value: String) -> some View {
         HStack {
-            Text(title)
+            Text(tr(title))
                 .foregroundStyle(.white.opacity(0.55))
 
             Spacer()
 
-            Text(value)
+            Text(tr(value))
                 .fontWeight(.semibold)
                 .foregroundStyle(.white)
         }
@@ -862,38 +1067,53 @@ struct DashboardView: View {
         Divider().overlay(.white.opacity(0.08))
     }
 
-    private func linkRow(_ title: String, subtitle: String, url: String) -> some View {
-        Link(destination: URL(string: url)!) {
-            HStack(spacing: 14) {
-                Image(systemName: "paperplane.fill")
-                    .font(.system(size: 19, weight: .bold))
-                    .foregroundStyle(red)
-                    .frame(width: 43, height: 43)
-                    .background(red.opacity(0.13), in: RoundedRectangle(cornerRadius: 13))
+    private func linkRow(
+        _ title: String,
+        subtitle: String,
+        url: String
+    ) -> some View {
+        Group {
+            if let destination = URL(string: url) {
+                Link(destination: destination) {
+                    HStack(spacing: 14) {
+                        Image(systemName: "paperplane.fill")
+                            .font(.system(size: 19, weight: .bold))
+                            .foregroundStyle(red)
+                            .frame(width: 43, height: 43)
+                            .background(
+                                red.opacity(0.13),
+                                in: RoundedRectangle(cornerRadius: 13)
+                            )
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(title)
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(.white)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(title)
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundStyle(.white)
 
-                    Text(subtitle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.5))
+                            Text(tr(subtitle))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.white.opacity(0.5))
+                        }
+
+                        Spacer()
+
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(red)
+                    }
+                    .padding(16)
+                    .background(
+                        .ultraThinMaterial,
+                        in: RoundedRectangle(cornerRadius: 19)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 19)
+                            .stroke(.white.opacity(0.13), lineWidth: 1)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 19))
                 }
-
-                Spacer()
-
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(red)
+                .buttonStyle(.plain)
             }
-            .padding(16)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 19))
-            .overlay(
-                RoundedRectangle(cornerRadius: 19)
-                    .stroke(.white.opacity(0.13), lineWidth: 1)
-            )
         }
-        .buttonStyle(.plain)
     }
 }
