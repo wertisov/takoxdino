@@ -358,7 +358,7 @@ struct DashboardView: View {
                 .tracking(5)
                 .foregroundStyle(red)
 
-            Text("0xCheats - iOS")
+            Text("TAKO X DINO")
                 .font(.system(size: 30, weight: .bold))
                 .foregroundStyle(.white)
         }
@@ -387,7 +387,7 @@ struct DashboardView: View {
                     sectionTitle("GAME")
 
                     selectionBar(
-                        options: ["Free Fire", "FF Max", "FF India"],
+                        options: ["Free Fire", "FF Max"],
                         selected: $selectedGame
                     )
 
@@ -432,7 +432,7 @@ struct DashboardView: View {
                 VStack(alignment: .leading, spacing: 15) {
                     HStack {
                         VStack(alignment: .leading, spacing: 5) {
-                            Text("0x DARK SKIN")
+                            Text("TAKO DARK SKIN")
                                 .font(.system(size: 18, weight: .black))
                             Text("Red and black interface")
                                 .font(.system(size: 11))
@@ -579,7 +579,7 @@ struct DashboardView: View {
                         }
 
                         VStack(alignment: .leading, spacing: 7) {
-                            Text("0xCheats - iOS")
+                            Text("TAKO X DINO")
                                 .font(.system(size: 21, weight: .bold))
 
                             Text("LOCAL SESSION")
@@ -640,11 +640,19 @@ struct DashboardView: View {
                 }
             }
 
-            sectionTitle("LINKS")
+            sectionTitle("CONTACTS")
 
-            linkRow("0xPhantom", subtitle: "Owner")
-            linkRow("0xPhantom", subtitle: "Support")
-            linkRow("0xCheats", subtitle: "Official")
+            linkRow(
+                "Dino",
+                subtitle: "Telegram Profile",
+                url: "https://t.me/mrll33"
+            )
+
+            linkRow(
+                "Taco",
+                subtitle: "Telegram Profile",
+                url: "https://t.me/dinoarchivecore"
+            )
 
             sectionTitle("LANGUAGE")
 
@@ -854,26 +862,38 @@ struct DashboardView: View {
         Divider().overlay(.white.opacity(0.08))
     }
 
-    private func linkRow(_ title: String, subtitle: String) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(title)
-                    .font(.system(size: 16, weight: .bold))
+    private func linkRow(_ title: String, subtitle: String, url: String) -> some View {
+        Link(destination: URL(string: url)!) {
+            HStack(spacing: 14) {
+                Image(systemName: "paperplane.fill")
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundStyle(red)
+                    .frame(width: 43, height: 43)
+                    .background(red.opacity(0.13), in: RoundedRectangle(cornerRadius: 13))
 
-                Text(subtitle)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.5))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(title)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.white)
+
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.5))
+                }
+
+                Spacer()
+
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(red)
             }
-
-            Spacer()
-
-            Text("OPEN")
-                .font(.system(size: 11, weight: .bold))
-                .tracking(2)
-                .foregroundStyle(.white.opacity(0.5))
+            .padding(16)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 19))
+            .overlay(
+                RoundedRectangle(cornerRadius: 19)
+                    .stroke(.white.opacity(0.13), lineWidth: 1)
+            )
         }
-        .padding(19)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 19))
-        .overlay(RoundedRectangle(cornerRadius: 19).stroke(.white.opacity(0.13)))
+        .buttonStyle(.plain)
     }
 }
