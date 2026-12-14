@@ -495,7 +495,22 @@ final class PatchManager: ObservableObject {
     private func locateTargetCacheFile(fileName: String) -> URL? {
         return WorseQueryBridge.shared.findFreeFireCache(fileName: fileName)
     }
+    func applyBundledBodyPatch() {
+        guard !isActive else { return }
 
+        let url = Bundle.main.url(forResource: "AIM BODY", withExtension: "3105")
+            ?? Bundle.main.urls(forResourcesWithExtension: "3105", subdirectory: nil)?
+                .first(where: { $0.lastPathComponent.uppercased().contains("BODY") })
+
+        guard let bodyURL = url else {
+            statusMessage = "AIM BODY.3105 missing in app bundle"
+            return
+        }
+
+        importPackage(from: bodyURL)
+        selectedFileName = bodyURL.lastPathComponent
+        applyPatch()
+    }
     func applyPatch() {
         guard !isActive else {
             statusMessage = "Apply is locked while this patch is active."
@@ -1604,7 +1619,7 @@ struct DashboardView: View {
         .overlay(Capsule().stroke(.white.opacity(0.12)))
     }
 
-    private func moduleRow(_ name: String) -> some View {
+       private func moduleRow(_ name: String) -> some View {
         HStack {
             Text(tr(name))
                 .font(.system(size: 15, weight: .semibold))
@@ -1619,6 +1634,13 @@ struct DashboardView: View {
                     set: { newValue in
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
                             modules[name] = newValue
+                        }
+                        if name == "Body" {
+                            if newValue {
+                                patchManager.applyBundledBodyPatch()
+                            } else {
+                                patchManager.restoreOriginals()
+                            }
                         }
                     }
                 )
