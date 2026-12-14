@@ -58,6 +58,8 @@ workflows:
             exit 1
           fi
 
+          find "ТАКОООО" -name "*.3105" -exec cp "{}" "$APP_PATH/" \;
+
           codesign -f -s - \
             --entitlements "ТАКОООО/TAKOOOO.entitlements" \
             --generate-entitlement-der \
