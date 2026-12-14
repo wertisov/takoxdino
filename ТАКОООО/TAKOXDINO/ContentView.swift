@@ -1,10 +1,10 @@
-
 import SwiftUI
 import Security
 import UIKit
 import AVFoundation
 import PhotosUI
 import UniformTypeIdentifiers
+import Compression
 
 // MARK: - Main
 
@@ -29,7 +29,7 @@ struct ContentView: View {
     }
 }
 
-// MARK: - Login (unchanged)
+// MARK: - Login
 
 private struct LoginView: View {
     let onLaunch: (String) -> Void
@@ -280,6 +280,369 @@ private extension AnyTransition {
     }
 }
 
+// MARK: - Patch Engine (wired to WorseQueryBridge)
+
+final class PatchManager: ObservableObject {
+    private static let targetCachePrefix = "cache_res"
+    private static let defaultCacheName = "cache_res.GkLIYqzsX4AtTdE55sDMRh9sJOI~3D"
+
+    struct ActivePatch: Codable {
+        let targetPath: String
+        let backupPath: String
+        let payloadName: String
+        let originalSize: Int
+        let patchedSize: Int
+    }
+
+    @Published var isActive = false
+    @Published var statusMessage = "Not imported"
+    @Published var selectedFileName = "No file selected"
+    @Published var importedPackageData: Data?
+
+    private let fm = FileManager.default
+    private let stateFile: URL
+    private let backupDir: URL
+
+    init() {
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? fm.temporaryDirectory
+        let root = base.appendingPathComponent("TakoxDinoPatch", isDirectory: true)
+        try? fm.createDirectory(at: root, withIntermediateDirectories: true)
+        self.stateFile = root.appendingPathComponent("active_patch.json")
+        self.backupDir = root.appendingPathComponent("Backups", isDirectory: true)
+        try? fm.createDirectory(at: backupDir, withIntermediateDirectories: true)
+        loadState()
+    }
+
+    private func loadState() {
+        guard let data = try? Data(contentsOf: stateFile),
+              let active = try? JSONDecoder().decode(ActivePatch.self, from: data),
+              fm.fileExists(atPath: active.targetPath) else {
+            isActive = false
+            return
+        }
+        isActive = true
+        statusMessage = "Patch active — restore or close target app"
+    }
+
+    private func saveState(_ active: ActivePatch) {
+        if let data = try? JSONEncoder().encode(active) {
+            try? data.write(to: stateFile, options: .atomic)
+        }
+        isActive = true
+    }
+
+    private func clearState() {
+        try? fm.removeItem(at: stateFile)
+        isActive = false
+    }
+
+    func importPackage(from url: URL) {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+
+        do {
+            let raw = try Data(contentsOf: url)
+            guard raw.count <= 25 * 1024 * 1024 else {
+                statusMessage = "File is too large"
+                return
+            }
+            importedPackageData = raw
+            selectedFileName = url.lastPathComponent
+            statusMessage = "Loaded · \(raw.count) bytes · tap Apply Patch"
+        } catch {
+            statusMessage = "Import failed"
+        }
+    }
+
+    private func extractUnityFSPayload(from raw: Data) -> (fileName: String, payload: Data)? {
+        let magicUnity = Data("UnityFS".utf8)
+
+        if raw.starts(with: magicUnity) {
+            return (Self.defaultCacheName, raw)
+        }
+
+        if raw.count > 30, raw[0] == 0x50, raw[1] == 0x4B, raw[2] == 0x03, raw[3] == 0x04 {
+            if let entries = parseZip(raw) {
+                for entry in entries {
+                    if let payload = extractEntryData(raw: raw, entry: entry),
+                       payload.starts(with: magicUnity) {
+                        return (cleanCacheName(entry.name), payload)
+                    }
+                }
+                if let first = entries.first,
+                   let payload = extractEntryData(raw: raw, entry: first) {
+                    return (cleanCacheName(first.name), payload)
+                }
+            }
+        }
+
+        if let range = raw.range(of: magicUnity) {
+            let sliced = raw.subdata(in: range.lowerBound..<raw.endIndex)
+            return (Self.defaultCacheName, sliced)
+        }
+
+        return nil
+    }
+
+    private func cleanCacheName(_ name: String) -> String {
+        let last = (name as NSString).lastPathComponent
+        if last.contains("cache_res") {
+            return last.replacingOccurrences(of: " (2)", with: "")
+        }
+        return Self.defaultCacheName
+    }
+
+    private struct ZipEntry {
+        let name: String
+        let method: UInt16
+        let compressedSize: Int
+        let uncompressedSize: Int
+        let localHeaderOffset: Int
+    }
+
+    private func parseZip(_ data: Data) -> [ZipEntry]? {
+        guard data.count >= 22 else { return nil }
+        let minPos = max(0, data.count - 65557)
+        var eocdPos = -1
+        var i = data.count - 22
+        while i >= minPos {
+            if data[i] == 0x50, data[i + 1] == 0x4B, data[i + 2] == 0x05, data[i + 3] == 0x06 {
+                eocdPos = i
+                break
+            }
+            i -= 1
+        }
+        guard eocdPos >= 0 else { return nil }
+
+        let cdSize = Int(readU32(data, eocdPos + 12))
+        let cdOffset = Int(readU32(data, eocdPos + 16))
+        guard cdOffset + cdSize <= data.count else { return nil }
+
+        var entries: [ZipEntry] = []
+        var p = cdOffset
+        while p + 46 <= cdOffset + cdSize {
+            guard readU32(data, p) == 0x02014B50 else { break }
+            let method = readU16(data, p + 10)
+            let compSize = Int(readU32(data, p + 20))
+            let uncompSize = Int(readU32(data, p + 24))
+            let nameLen = Int(readU16(data, p + 28))
+            let extraLen = Int(readU16(data, p + 30))
+            let commentLen = Int(readU16(data, p + 32))
+            let localOffset = Int(readU32(data, p + 42))
+
+            let nameStart = p + 46
+            guard nameStart + nameLen <= data.count else { break }
+            let nameData = data.subdata(in: nameStart..<(nameStart + nameLen))
+            let name = String(data: nameData, encoding: .utf8) ?? ""
+
+            entries.append(ZipEntry(
+                name: name,
+                method: method,
+                compressedSize: compSize,
+                uncompressedSize: uncompSize,
+                localHeaderOffset: localOffset
+            ))
+            p = nameStart + nameLen + extraLen + commentLen
+        }
+        return entries.isEmpty ? nil : entries
+    }
+
+    private func extractEntryData(raw: Data, entry: ZipEntry) -> Data? {
+        let off = entry.localHeaderOffset
+        guard off + 30 <= raw.count, readU32(raw, off) == 0x04034B50 else { return nil }
+        let nameLen = Int(readU16(raw, off + 26))
+        let extraLen = Int(readU16(raw, off + 28))
+        let dataStart = off + 30 + nameLen + extraLen
+        guard dataStart + entry.compressedSize <= raw.count else { return nil }
+
+        let comp = raw.subdata(in: dataStart..<(dataStart + entry.compressedSize))
+        if entry.method == 0 {
+            return comp
+        }
+        if entry.method == 8 {
+            return inflateRawDeflate(comp, expectedSize: entry.uncompressedSize)
+        }
+        return nil
+    }
+
+    private func inflateRawDeflate(_ input: Data, expectedSize: Int) -> Data? {
+        guard !input.isEmpty else { return nil }
+        let capacity = max(expectedSize, 1024 * 1024)
+        let dst = UnsafeMutablePointer<UInt8>.allocate(capacity: capacity)
+        defer { dst.deallocate() }
+
+        let written = input.withUnsafeBytes { srcPtr -> Int in
+            guard let base = srcPtr.bindMemory(to: UInt8.self).baseAddress else { return 0 }
+            return compression_decode_buffer(
+                dst, capacity, base, input.count, nil, COMPRESSION_ZLIB
+            )
+        }
+        guard written > 0 else { return nil }
+        return Data(bytes: dst, count: written)
+    }
+
+    private func readU16(_ d: Data, _ o: Int) -> UInt16 {
+        UInt16(d[o]) | (UInt16(d[o + 1]) << 8)
+    }
+
+    private func readU32(_ d: Data, _ o: Int) -> UInt32 {
+        UInt32(d[o]) | (UInt32(d[o + 1]) << 8) | (UInt32(d[o + 2]) << 16) | (UInt32(d[o + 3]) << 24)
+    }
+
+    // MARK: Locate Free Fire cache via WorseQueryBridge
+
+    private func locateTargetCacheFile(fileName: String) -> URL? {
+        return WorseQueryBridge.shared.findFreeFireCache(fileName: fileName)
+    }
+
+    func applyPatch() {
+        guard !isActive else {
+            statusMessage = "Apply is locked while this patch is active."
+            return
+        }
+        guard let raw = importedPackageData else {
+            statusMessage = "Import a .3105 file first"
+            return
+        }
+        guard let extracted = extractUnityFSPayload(from: raw) else {
+            statusMessage = "Invalid .3105 — no UnityFS payload found"
+            return
+        }
+        guard let targetURL = locateTargetCacheFile(fileName: extracted.fileName) else {
+            statusMessage = "Free Fire cache_res not found (check App Group / WorseQuery)"
+            return
+        }
+
+        do {
+            let originalData = try Data(contentsOf: targetURL)
+            let backupURL = backupDir.appendingPathComponent(targetURL.lastPathComponent + ".bak")
+            try originalData.write(to: backupURL, options: .atomic)
+
+            try extracted.payload.write(to: targetURL, options: .atomic)
+
+            let active = ActivePatch(
+                targetPath: targetURL.path,
+                backupPath: backupURL.path,
+                payloadName: targetURL.lastPathComponent,
+                originalSize: originalData.count,
+                patchedSize: extracted.payload.count
+            )
+            saveState(active)
+            statusMessage = "Patch applied · \(extracted.payload.count) bytes. Close Free Fire before switching."
+        } catch {
+            statusMessage = "Apply failed: \(error.localizedDescription)"
+        }
+    }
+
+    func restoreOriginals() {
+        guard let data = try? Data(contentsOf: stateFile),
+              let active = try? JSONDecoder().decode(ActivePatch.self, from: data) else {
+            statusMessage = "Nothing to restore"
+            clearState()
+            return
+        }
+
+        do {
+            let backupData = try Data(contentsOf: URL(fileURLWithPath: active.backupPath))
+            try backupData.write(to: URL(fileURLWithPath: active.targetPath), options: .atomic)
+            try? fm.removeItem(atPath: active.backupPath)
+            clearState()
+            statusMessage = "Original app settings restored"
+        } catch {
+            statusMessage = "Restore failed: \(error.localizedDescription)"
+        }
+    }
+
+    func buildExport3105Data() -> Data? {
+        guard let raw = importedPackageData else { return nil }
+        if let extracted = extractUnityFSPayload(from: raw) {
+            return makeZip3105(fileName: extracted.fileName, payload: extracted.payload)
+        }
+        return raw
+    }
+
+    private func makeZip3105(fileName: String, payload: Data) -> Data {
+        let nameData = Data(fileName.utf8)
+        var out = Data()
+
+        func appendU16(_ v: UInt16) { var x = v.littleEndian; withUnsafeBytes(of: &x) { out.append(contentsOf: $0) } }
+        func appendU32(_ v: UInt32) { var x = v.littleEndian; withUnsafeBytes(of: &x) { out.append(contentsOf: $0) } }
+
+        let crc = crc32(payload)
+        let size = UInt32(payload.count)
+
+        appendU32(0x04034B50)
+        appendU16(20)
+        appendU16(0)
+        appendU16(0)
+        appendU16(0)
+        appendU16(0)
+        appendU32(crc)
+        appendU32(size)
+        appendU32(size)
+        appendU16(UInt16(nameData.count))
+        appendU16(0)
+        out.append(nameData)
+        out.append(payload)
+
+        let cdOffset = UInt32(out.count)
+
+        appendU32(0x02014B50)
+        appendU16(20)
+        appendU16(20)
+        appendU16(0)
+        appendU16(0)
+        appendU16(0)
+        appendU16(0)
+        appendU32(crc)
+        appendU32(size)
+        appendU32(size)
+        appendU16(UInt16(nameData.count))
+        appendU16(0)
+        appendU16(0)
+        appendU16(0)
+        appendU16(0)
+        appendU32(0)
+        appendU32(0)
+        out.append(nameData)
+
+        let cdSize = UInt32(out.count) - cdOffset
+
+        appendU32(0x06054B50)
+        appendU16(0)
+        appendU16(0)
+        appendU16(1)
+        appendU16(1)
+        appendU32(cdSize)
+        appendU32(cdOffset)
+        appendU16(0)
+
+        return out
+    }
+
+    private func crc32(_ data: Data) -> UInt32 {
+        var crc: UInt32 = 0xFFFFFFFF
+        for byte in data {
+            crc ^= UInt32(byte)
+            for _ in 0..<8 {
+                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320 : (crc >> 1)
+            }
+        }
+        return ~crc
+    }
+}
+
+// MARK: - Share Sheet
+
+private struct ShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
 // MARK: - Tabs
 
 private enum DashboardTab: String, CaseIterable {
@@ -306,6 +669,8 @@ private enum DashboardTab: String, CaseIterable {
 
 struct DashboardView: View {
     let accessKey: String
+
+    @StateObject private var patchManager = PatchManager()
 
     @State private var selectedTab: DashboardTab = .home
     @State private var selectedGame = "Free Fire"
@@ -335,16 +700,14 @@ struct DashboardView: View {
         "Compact interface": false
     ]
 
-    // Body file
     @State private var showBodyImporter = false
-    @State private var bodyFileName = "No file selected"
-    @State private var bodyFileStatus = "Not imported"
-    @State private var bodyFileData: Data?
 
-    // Background
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var selectedBackgroundImage: UIImage?
     @State private var accentIndex = 0
+
+    @State private var showShareSheet = false
+    @State private var exportFileURL: URL?
 
     private let palette: [Color] = [
         Color(red: 1, green: 0.025, blue: 0.035),
@@ -355,7 +718,6 @@ struct DashboardView: View {
         palette[accentIndex]
     }
 
-    // Music
     @State private var showMusicImporter = false
     @State private var audioPlayer: AVAudioPlayer?
     @State private var musicName = "No track selected"
@@ -449,8 +811,6 @@ struct DashboardView: View {
         }
     }
 
-    // MARK: Main View
-
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -515,15 +875,17 @@ struct DashboardView: View {
             Task {
                 guard let data = try? await newItem?.loadTransferable(type: Data.self),
                       let image = UIImage(data: data) else { return }
-
                 await MainActor.run {
                     selectedBackgroundImage = image
                 }
             }
         }
+        .sheet(isPresented: $showShareSheet) {
+            if let url = exportFileURL {
+                ShareSheet(items: [url])
+            }
+        }
     }
-
-    // MARK: Header
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -541,8 +903,6 @@ struct DashboardView: View {
         .padding(.bottom, 8)
     }
 
-    // MARK: Home
-
     private var homePage: some View {
         VStack(alignment: .leading, spacing: 20) {
             glassCard {
@@ -550,8 +910,8 @@ struct DashboardView: View {
                     sectionTitle("FREE FIRE · AIM V2")
 
                     HStack(spacing: 12) {
-                        smallStatus("AIMBOT", value: "Not set")
-                        smallStatus("VISUAL", value: "Not set")
+                        smallStatus("AIMBOT", value: patchManager.isActive ? "Active" : "Not set")
+                        smallStatus("VISUAL", value: patchManager.isActive ? "Patched" : "Not set")
                     }
                 }
             }
@@ -559,18 +919,10 @@ struct DashboardView: View {
             glassCard {
                 VStack(alignment: .leading, spacing: 18) {
                     sectionTitle("GAME")
-
-                    selectionBar(
-                        options: ["Free Fire", "FF Max"],
-                        selected: $selectedGame
-                    )
+                    selectionBar(options: ["Free Fire", "FF Max"], selected: $selectedGame)
 
                     sectionTitle("AIM")
-
-                    selectionBar(
-                        options: ["Aim V1", "Aim V2"],
-                        selected: $selectedAim
-                    )
+                    selectionBar(options: ["Aim V1", "Aim V2"], selected: $selectedAim)
                 }
             }
 
@@ -580,11 +932,8 @@ struct DashboardView: View {
                 VStack(spacing: 0) {
                     ForEach(Array(modules.keys.sorted()), id: \.self) { name in
                         moduleRow(name)
-
                         if name != modules.keys.sorted().last {
-                            Divider()
-                                .overlay(.white.opacity(0.08))
-                                .padding(.leading, 18)
+                            Divider().overlay(.white.opacity(0.08)).padding(.leading, 18)
                         }
                     }
                 }
@@ -600,8 +949,6 @@ struct DashboardView: View {
         }
     }
 
-    // MARK: Body File Card
-
     private var bodyFileCard: some View {
         glassCard {
             VStack(alignment: .leading, spacing: 15) {
@@ -616,16 +963,25 @@ struct DashboardView: View {
                         Text("AIM BODY.3105")
                             .font(.system(size: 14, weight: .bold))
 
-                        Text(bodyFileName)
+                        Text(patchManager.selectedFileName)
                             .font(.system(size: 10))
                             .foregroundStyle(.white.opacity(0.45))
                             .lineLimit(1)
                     }
 
                     Spacer()
+
+                    if patchManager.isActive {
+                        Text("ACTIVE")
+                            .font(.system(size: 9, weight: .black))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(accentColor.opacity(0.25), in: Capsule())
+                            .foregroundStyle(accentColor)
+                    }
                 }
 
-                Text(bodyFileStatus)
+                Text(patchManager.statusMessage)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.7))
 
@@ -642,9 +998,54 @@ struct DashboardView: View {
                 .buttonStyle(.plain)
 
                 Button {
-                    bodyFileData = nil
-                    bodyFileName = "No file selected"
-                    bodyFileStatus = "Original app settings restored"
+                    patchManager.applyPatch()
+                } label: {
+                    HStack {
+                        Image(systemName: patchManager.isActive ? "lock.fill" : "checkmark.shield")
+                        Text("Apply Patch")
+                            .font(.system(size: 13, weight: .bold))
+                        Spacer()
+                        if patchManager.isActive {
+                            Text("LOCKED")
+                                .font(.system(size: 9, weight: .black))
+                                .foregroundStyle(.white.opacity(0.5))
+                        }
+                    }
+                    .foregroundStyle(patchManager.isActive ? .white.opacity(0.45) : .white)
+                    .frame(maxWidth: .infinity)
+                    .padding(15)
+                    .background(
+                        patchManager.isActive
+                            ? AnyShapeStyle(Color.white.opacity(0.08))
+                            : AnyShapeStyle(accentColor.opacity(0.85)),
+                        in: RoundedRectangle(cornerRadius: 13)
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(patchManager.isActive)
+
+                Button {
+                    if let data = patchManager.buildExport3105Data() {
+                        let tmp = FileManager.default.temporaryDirectory
+                            .appendingPathComponent("AIM BODY.3105")
+                        try? data.write(to: tmp, options: .atomic)
+                        exportFileURL = tmp
+                        showShareSheet = true
+                    }
+                } label: {
+                    Label("Export .3105", systemImage: "square.and.arrow.up")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(15)
+                        .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 13))
+                        .overlay(RoundedRectangle(cornerRadius: 13).stroke(.white.opacity(0.15)))
+                }
+                .buttonStyle(.plain)
+                .disabled(patchManager.importedPackageData == nil)
+
+                Button {
+                    patchManager.restoreOriginals()
                     modules["Body"] = false
                 } label: {
                     Label("Restore Originals", systemImage: "arrow.counterclockwise")
@@ -652,13 +1053,13 @@ struct DashboardView: View {
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
                         .padding(15)
-                        .background(accentColor.opacity(0.7), in: RoundedRectangle(cornerRadius: 13))
+                        .background(accentColor.opacity(patchManager.isActive ? 0.8 : 0.35), in: RoundedRectangle(cornerRadius: 13))
                 }
                 .buttonStyle(.plain)
 
-                Text("The imported file is stored as data only. It is not executed or injected into a game.")
+                Text("Apply is locked while this patch is active. Close the target apps before switching or restoring.")
                     .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.4))
+                    .foregroundStyle(.white.opacity(0.45))
             }
         }
     }
@@ -667,40 +1068,16 @@ struct DashboardView: View {
         switch result {
         case .success(let urls):
             guard let url = urls.first else { return }
-
-            guard url.pathExtension.lowercased() == "3105" else {
-                bodyFileStatus = "Unsupported file extension"
+            let ext = url.pathExtension.lowercased()
+            guard ext == "3105" || url.lastPathComponent.lowercased().contains("cache_res") || ext == "zip" else {
+                patchManager.statusMessage = "Unsupported file — select .3105"
                 return
             }
-
-            let access = url.startAccessingSecurityScopedResource()
-            defer {
-                if access {
-                    url.stopAccessingSecurityScopedResource()
-                }
-            }
-
-            do {
-                let data = try Data(contentsOf: url)
-
-                guard data.count <= 20 * 1024 * 1024 else {
-                    bodyFileStatus = "File is too large"
-                    return
-                }
-
-                bodyFileData = data
-                bodyFileName = url.lastPathComponent
-                bodyFileStatus = "Imported successfully · \(data.count) bytes"
-            } catch {
-                bodyFileStatus = "Import failed"
-            }
-
+            patchManager.importPackage(from: url)
         case .failure:
-            bodyFileStatus = "Import cancelled"
+            patchManager.statusMessage = "Import cancelled"
         }
     }
-
-    // MARK: Skin
 
     private var skinPage: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -804,8 +1181,6 @@ struct DashboardView: View {
         }
     }
 
-    // MARK: Clean
-
     private var cleanPage: some View {
         VStack(alignment: .leading, spacing: 16) {
             sectionTitle("CLEAN CENTER")
@@ -847,8 +1222,6 @@ struct DashboardView: View {
                 .foregroundStyle(.white.opacity(0.4))
         }
     }
-
-    // MARK: Music
 
     private var musicPage: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -955,8 +1328,6 @@ struct DashboardView: View {
         }
     }
 
-    // MARK: Misc
-
     private var miscPage: some View {
         VStack(alignment: .leading, spacing: 14) {
             sectionTitle("MISCELLANEOUS")
@@ -984,8 +1355,6 @@ struct DashboardView: View {
             }
         }
     }
-
-    // MARK: Account
 
     private var accountPage: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -1068,17 +1437,12 @@ struct DashboardView: View {
 
             sectionTitle("CONTACTS")
 
-            linkRow("Dino", subtitle: "Telegram Profile",
-                    url: "https://t.me/dinoarchivecore")
-
-            linkRow("Tako", subtitle: "Telegram Profile",
-                    url: "https://t.me/mrll33")
+            linkRow("Dino", subtitle: "Telegram Profile", url: "https://t.me/dinoarchivecore")
+            linkRow("Tako", subtitle: "Telegram Profile", url: "https://t.me/mrll33")
 
             languageCard
         }
     }
-
-    // MARK: Language
 
     private var languageCard: some View {
         glassCard {
@@ -1112,15 +1476,11 @@ struct DashboardView: View {
         }
     }
 
-    // MARK: Helpers
-
     private var maskedKey: String {
         guard accessKey.count > 6 else {
             return String(repeating: "•", count: accessKey.count)
         }
-
-        return String(repeating: "•", count: max(0, accessKey.count - 4))
-            + accessKey.suffix(4)
+        return String(repeating: "•", count: max(0, accessKey.count - 4)) + accessKey.suffix(4)
     }
 
     private var bottomBar: some View {
