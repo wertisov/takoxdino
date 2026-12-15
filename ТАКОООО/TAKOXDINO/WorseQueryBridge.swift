@@ -70,7 +70,7 @@ final class WorseQueryBridge {
 
         querySetClass(query, 7)
         let identifier = xpc_string_create(groupID)
-        defer { xpc_release(identifier) }
+    
         querySetGroup(query, identifier)
 
         // iOS 27 flags (alt_flags = false in worse_query PoC)
