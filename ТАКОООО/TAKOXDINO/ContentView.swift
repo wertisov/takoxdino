@@ -524,10 +524,11 @@ final class PatchManager: ObservableObject {
             statusMessage = "Invalid .3105 — no UnityFS payload found"
             return
         }
-        guard let targetURL = locateTargetCacheFile(fileName: extracted.fileName) else {
-            statusMessage = "Free Fire cache_res not found (check App Group / WorseQuery)"
-            return
-        }
+       guard let targetURL = locateTargetCacheFile(fileName: extracted.fileName) else {
+    let reason = WorseQueryBridge.shared.lastError
+    statusMessage = reason.isEmpty ? "Free Fire cache_res not found" : "Access failed: \(reason)"
+    return
+}
 
         do {
             let originalData = try Data(contentsOf: targetURL)
