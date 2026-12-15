@@ -4,6 +4,7 @@ import XPC
 final class WorseQueryBridge {
     static let shared = WorseQueryBridge()
     static let appGroupID = "group.com.takoxdino.panel"
+    static let ownBundleID = "com.takoxdino.panel"
 
     private var activeExtensions: [Int64] = []
     var lastError: String = ""
@@ -12,6 +13,7 @@ final class WorseQueryBridge {
 
     private typealias QueryCreateFn = @convention(c) () -> UnsafeMutableRawPointer?
     private typealias QuerySetClassFn = @convention(c) (UnsafeMutableRawPointer, UInt64) -> Void
+    private typealias QuerySetIdentifierFn = @convention(c) (UnsafeMutableRawPointer, UnsafePointer<CChar>) -> Void
     private typealias QuerySetGroupFn = @convention(c) (UnsafeMutableRawPointer, UnsafePointer<CChar>) -> Void
     private typealias QuerySetFlagsFn = @convention(c) (UnsafeMutableRawPointer, UInt64) -> Void
     private typealias QuerySetPartFn = @convention(c) (UnsafeMutableRawPointer, UInt64) -> Void
@@ -23,28 +25,6 @@ final class WorseQueryBridge {
     func unlockPath(_ targetPath: String, groupID: String = WorseQueryBridge.appGroupID) -> Bool {
         lastError = ""
         let fm = FileManager.default
-        guard let groupRoot = fm.containerURL(forSecurityApplicationGroupIdentifier: groupID) else {
-            lastError = "App Group nil (\(groupID)) — ESign stripped App Group entitlement"
-            return false
-        }
-
-        let cachesURL = groupRoot.appendingPathComponent("Library/Caches", isDirectory: true)
-        let libraryURL = groupRoot.appendingPathComponent("Library", isDirectory: true)
-        try? fm.createDirectory(at: libraryURL, withIntermediateDirectories: true)
-        try? fm.removeItem(at: cachesURL)
-
-        do {
-            try fm.createSymbolicLink(atPath: cachesURL.path, withDestinationPath: targetPath)
-        } catch {
-            lastError = "symlink failed: \(error.localizedDescription)"
-            try? fm.createDirectory(at: cachesURL, withIntermediateDirectories: true)
-            return false
-        }
-
-        defer {
-            try? fm.removeItem(at: cachesURL)
-            try? fm.createDirectory(at: cachesURL, withIntermediateDirectories: true)
-        }
 
         guard let mgr = dlopen("/usr/lib/system/libsystem_containermanager.dylib", RTLD_NOW | RTLD_LOCAL) else {
             lastError = "dlopen containermanager failed"
@@ -71,26 +51,146 @@ final class WorseQueryBridge {
             return false
         }
 
+        // 1) Try App Group if available
+        if let groupRoot = fm.containerURL(forSecurityApplicationGroupIdentifier: groupID) {
+            if tryQuery(
+                cachesURL: groupRoot.appendingPathComponent("Library/Caches", isDirectory: true),
+                targetPath: targetPath,
+                queryClass: 7,
+                identifier: groupID,
+                isGroup: true,
+                queryCreate: queryCreate,
+                querySetClass: querySetClass,
+                querySetIdentifier: nil,
+                querySetGroup: querySetGroup,
+                querySetFlags: querySetFlags,
+                querySetPart: querySetPart,
+                queryGetResult: queryGetResult,
+                queryFree: queryFree,
+                copyToken: copyToken,
+                consumeExt: consumeExt
+            ) {
+                return true
+            }
+        }
+
+        // 2) Fallback: own Data container Library/Caches (works without App Group)
+        let ownCaches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? fm.temporaryDirectory
+
+        if tryQuery(
+            cachesURL: ownCaches,
+            targetPath: targetPath,
+            queryClass: 2, // App Data Container
+            identifier: Self.ownBundleID,
+            isGroup: false,
+            queryCreate: queryCreate,
+            querySetClass: querySetClass,
+            querySetIdentifier: sym("container_query_set_identifier", QuerySetIdentifierFn.self),
+            querySetGroup: querySetGroup,
+            querySetFlags: querySetFlags,
+            querySetPart: querySetPart,
+            queryGetResult: queryGetResult,
+            queryFree: queryFree,
+            copyToken: copyToken,
+            consumeExt: consumeExt
+        ) {
+            return true
+        }
+
+        // 3) Fallback: query class 7 using own Caches path with group identifier
+        if tryQuery(
+            cachesURL: ownCaches,
+            targetPath: targetPath,
+            queryClass: 7,
+            identifier: groupID,
+            isGroup: true,
+            queryCreate: queryCreate,
+            querySetClass: querySetClass,
+            querySetIdentifier: nil,
+            querySetGroup: querySetGroup,
+            querySetFlags: querySetFlags,
+            querySetPart: querySetPart,
+            queryGetResult: queryGetResult,
+            queryFree: queryFree,
+            copyToken: copyToken,
+            consumeExt: consumeExt
+        ) {
+            return true
+        }
+
+        if lastError.isEmpty {
+            lastError = "App Group nil and own-container query failed"
+        }
+        return false
+    }
+
+    private func tryQuery(
+        cachesURL: URL,
+        targetPath: String,
+        queryClass: UInt64,
+        identifier: String,
+        isGroup: Bool,
+        queryCreate: QueryCreateFn,
+        querySetClass: QuerySetClassFn,
+        querySetIdentifier: QuerySetIdentifierFn?,
+        querySetGroup: QuerySetGroupFn,
+        querySetFlags: QuerySetFlagsFn,
+        querySetPart: QuerySetPartFn,
+        queryGetResult: QueryGetSingleResultFn,
+        queryFree: QueryFreeFn,
+        copyToken: CopySandboxTokenFn,
+        consumeExt: ConsumeExtensionFn
+    ) -> Bool {
+        let fm = FileManager.default
+        let libraryDir = cachesURL.deletingLastPathComponent()
+        try? fm.createDirectory(at: libraryDir, withIntermediateDirectories: true)
+        try? fm.removeItem(at: cachesURL)
+
+        do {
+            try fm.createSymbolicLink(atPath: cachesURL.path, withDestinationPath: targetPath)
+        } catch {
+            lastError = "symlink failed: \(error.localizedDescription)"
+            try? fm.createDirectory(at: cachesURL, withIntermediateDirectories: true)
+            return false
+        }
+
+        defer {
+            try? fm.removeItem(at: cachesURL)
+            try? fm.createDirectory(at: cachesURL, withIntermediateDirectories: true)
+        }
+
         guard let query = queryCreate() else {
-            lastError = "container_query_create returned nil"
+            lastError = "queryCreate nil"
             return false
         }
         defer { queryFree(query) }
 
-        querySetClass(query, 7)
-        groupID.withCString { ptr in
-            querySetGroup(query, ptr)
+        querySetClass(query, queryClass)
+
+        if isGroup {
+            identifier.withCString { ptr in
+                querySetGroup(query, ptr)
+            }
+        } else if let setID = querySetIdentifier {
+            identifier.withCString { ptr in
+                setID(query, ptr)
+            }
+        } else {
+            lastError = "container_query_set_identifier symbol missing"
+            return false
         }
+
         querySetFlags(query, 0x0000008000000000)
-        querySetPart(query, 3)
+        querySetPart(query, 3) // Library/Caches
 
         guard let result = queryGetResult(query) else {
-            lastError = "container_query_get_single_result nil"
+            lastError = "get_single_result nil (class \(queryClass))"
             return false
         }
 
         guard let token = copyToken(result) else {
-            lastError = "container_copy_sandbox_token nil"
+            lastError = "copy_sandbox_token nil (class \(queryClass))"
             return false
         }
         defer { free(token) }
@@ -100,7 +200,7 @@ final class WorseQueryBridge {
             activeExtensions.append(handle)
             return true
         } else {
-            lastError = "sandbox_extension_consume failed (\(handle))"
+            lastError = "consume failed (\(handle)) class \(queryClass)"
             return false
         }
     }
@@ -110,17 +210,16 @@ final class WorseQueryBridge {
 
         let unlocked = unlockPath("/var/mobile/Containers/Data/Application")
         if !unlocked {
-            // Still store lastError for PatchManager to read
             return nil
         }
 
         let root = URL(fileURLWithPath: "/var/mobile/Containers/Data/Application")
         guard let apps = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else {
-            lastError = "cannot list /var/mobile/Containers/Data/Application"
+            lastError = "cannot list Application containers after unlock"
             return nil
         }
 
-        var seenBundleIDs: [String] = []
+        var seen = 0
 
         for appDir in apps {
             let meta = appDir.appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist")
@@ -129,7 +228,7 @@ final class WorseQueryBridge {
                   let bundleID = plist["MCMMetadataIdentifier"] as? String else {
                 continue
             }
-            seenBundleIDs.append(bundleID)
+            seen += 1
 
             let lower = bundleID.lowercased()
             guard lower.contains("freefire") || lower.contains("garena") || lower.contains("dts.freefire") else {
@@ -144,13 +243,12 @@ final class WorseQueryBridge {
 
             for dir in searchDirs {
                 if let found = searchCache(in: dir, fileName: fileName) {
-                    _ = unlockPath(appDir.path)
                     return found
                 }
             }
         }
 
-        lastError = "scanned \(seenBundleIDs.count) apps, Free Fire not matched"
+        lastError = "unlocked, scanned \(seen) containers, Free Fire not found"
         return nil
     }
 
@@ -170,7 +268,6 @@ final class WorseQueryBridge {
                 return item
             }
         }
-
         return nil
     }
 }
