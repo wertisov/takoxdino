@@ -114,17 +114,32 @@ final class WorseQueryBridge {
         }
     }
 
-    func findFreeFireCache(fileName: String) -> URL? {
+        func findFreeFireCache(fileName: String) -> URL? {
         let fm = FileManager.default
 
-        let unlocked = unlockPath("/var/mobile/Containers/Data/Application")
-        if !unlocked {
-            return nil
+        // 1) Try direct access first (OxChtApplySandboxExt.dylib / HouseArrest)
+        if let found = scanApplicationRoot(fileName: fileName) {
+            return found
         }
 
+        // 2) Otherwise try worse_query unlock
+        let unlocked = unlockPath("/var/mobile/Containers/Data/Application")
+        if unlocked {
+            if let found = scanApplicationRoot(fileName: fileName) {
+                return found
+            }
+        }
+
+        if lastError.isEmpty {
+            lastError = "Free Fire container not accessible"
+        }
+        return nil
+    }
+
+    private func scanApplicationRoot(fileName: String) -> URL? {
+        let fm = FileManager.default
         let root = URL(fileURLWithPath: "/var/mobile/Containers/Data/Application")
-        guard let apps = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else {
-            lastError = "cannot list /var/mobile/Containers/Data/Application"
+        guard let apps = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil), !apps.isEmpty else {
             return nil
         }
 
@@ -156,7 +171,7 @@ final class WorseQueryBridge {
             }
         }
 
-        lastError = "unlocked, scanned \(seen) containers, Free Fire not found"
+        lastError = "Scanned \(seen) containers, Free Fire not found"
         return nil
     }
 
